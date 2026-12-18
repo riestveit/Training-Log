@@ -46,6 +46,8 @@ code{font-family:var(--mono);font-size:12px;background:var(--surface-2);padding:
 .chip.off{opacity:.38}
 .chip.off i{background:transparent!important;outline:1.5px solid var(--text-muted)}
 .dirty{color:var(--warn);font:600 12px var(--mono)}
+.dirty.ok{color:var(--good,#0ca30c);opacity:.7}
+.dirty.err{color:var(--crit,#e66767)}
 
 main{padding:0 28px 40px;max-width:1500px;margin:0 auto}
 .tab{display:none;animation:fade .25s ease}

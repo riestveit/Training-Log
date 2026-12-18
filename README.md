@@ -21,15 +21,18 @@ sleep, load, and a journal — all built from `data/training.json`.
 * **+ Log day** (or press `n`) — sleep, each sport's minutes / miles / vert, other minutes,
   sessions, workout, TL, feel (RPF) and notes. Live pace, mph and flat-conversion preview.
 * Click any bar, heatmap square, calendar day, journal entry or table row to edit that day.
-* Edits save instantly **in your browser**. To make them permanent and visible on every device:
+* Edits save instantly in your browser and **sync automatically** to `data/training.json`
+  in the repo, so every device sees the same log.
 
-### Sync edits back to the repo
+### Turn on sync (once per device)
 1. Create a **fine-grained personal access token**: GitHub → Settings → Developer settings →
    Personal access tokens → Fine-grained → *Only select repositories* → your log repo →
    Permissions → **Contents: Read and write**.
 2. In the site's **Data** tab, paste it (owner/repo auto-fill on github.io) and hit
-   **Push to GitHub**. It commits `data/training.json`; Pages redeploys in about a minute.
-3. On another device: **Pull from GitHub** (or just load the site with no local edits).
+   **Save & sync now**. Do the same on your phone and any other device.
+3. From then on, each edit is committed within a few seconds, and the latest data is pulled
+   when you open the site, switch back to it, or come back online. The top bar shows
+   `✓ synced`, `● N unsynced` or the error if something's wrong.
 
 The token is stored only in that browser's localStorage. Don't paste it on shared computers.
 

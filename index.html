@@ -41,7 +41,7 @@
   </div>
   <div class="chips" id="sportChips"></div>
   <div class="spacer"></div>
-  <div class="dirty" id="dirtyFlag" hidden>● unsynced edits</div>
+  <div class="dirty" id="dirtyFlag" hidden></div>
 </div>
 
 <main>
@@ -280,8 +280,8 @@
   <section class="tab" id="tab-data">
     <div class="grid g-1-1">
       <div class="card">
-        <div class="card-h"><h2>Sync to GitHub</h2><span class="sub">save edits back into your repo</span></div>
-        <p class="hint">Edits are saved in this browser immediately. Push commits <code>data/training.json</code> to your repo so every device sees them. Needs a <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">fine-grained token</a> with <b>Contents: read &amp; write</b> on this repo only. The token stays in this browser's local storage.</p>
+        <div class="card-h"><h2>Sync across devices</h2><span class="sub">automatic, through your repo</span></div>
+        <p class="hint">Once a token is entered, every edit is committed to <code>data/training.json</code> within a couple of seconds, and the latest data is pulled whenever you open or return to the site. Enter the token once on each device you log from (phone, laptop…). Needs a <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">fine-grained token</a> with <b>Contents: read &amp; write</b> on this repo only. The token stays in this browser's local storage.</p>
         <div class="form-grid">
           <label>Owner<input id="ghOwner" placeholder="your-github-username"></label>
           <label>Repo<input id="ghRepo" placeholder="training-log"></label>
@@ -290,8 +290,7 @@
           <label class="span2">Token<input id="ghToken" type="password" placeholder="github_pat_…"></label>
         </div>
         <div class="entry-actions">
-          <button class="btn primary" id="ghPush">Push to GitHub</button>
-          <button class="btn" id="ghPull">Pull from GitHub</button>
+          <button class="btn primary" id="ghSync">Save &amp; sync now</button>
           <div class="spacer"></div>
           <span class="pill" id="ghStatus"></span>
         </div>

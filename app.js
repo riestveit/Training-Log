@@ -1,6 +1,6 @@
 /* Basecamp training log — zero-dependency app.
-   Data: data/training.json (array of day records). Local edits live in localStorage
-   until you push them to GitHub from the Data tab. */
+   Data: data/training.json (array of day records). Edits are cached in localStorage and
+   auto-synced to the repo through the GitHub API, so every device sees the same log. */
 'use strict';
 
 // ───────────────────────── config ─────────────────────────
@@ -13,7 +13,7 @@ const SPORTS = [
 ];
 const SP = Object.fromEntries(SPORTS.map(s => [s.key, s]));
 const FT_PER_FLAT_MI = 528;
-const LS = { data: 'basecamp.data.v1', dirty: 'basecamp.dirty', gh: 'basecamp.gh' };
+const LS = { data: 'basecamp.data.v1', dirty: 'basecamp.dirty', pending: 'basecamp.pending', gh: 'basecamp.gh' };
 const FIELDS = ['sleep','run_min','run_mi','run_vert','bike_min','bike_mi','bike_vert','nordic_min','nordic_mi','nordic_vert','bc_min','bc_mi','bc_vert','other_min','other_mi','other_vert','sessions','workout','tl','rpf'];
 const C = { seq: ['#232b36','#184f95','#256abf','#3987e5','#6da7ec','#9ec5f4'], sleep: '#9085e9', good: '#0ca30c', warn: '#c98500', crit: '#e66767', muted: '#8d8c84', text: '#f0efec' };
 
@@ -79,20 +79,115 @@ function normalize(arr) {
 }
 const byDate = () => new Map(state.days.map(r => [r.date, r]));
 
-function persist() { writeLS(LS.data, state.days); writeLS(LS.dirty, true); $('#dirtyFlag').hidden = false; }
+/* ── sync model ──
+   LS.data    = local cache of the whole log (for instant load / offline)
+   LS.pending = { date: record | null } — edits made on THIS device not yet committed
+   Sync = fetch the repo file, lay pending edits on top, commit if anything changed,
+   then clear the pending edits that made it in. Runs on load, after edits,
+   when the tab regains focus, when coming back online, and every 2 min. */
+const pendingGet = () => readLS(LS.pending) || {};
+function persist(dates) {
+  const p = pendingGet(), m = byDate();
+  for (const d of dates) p[d] = m.get(d) || null;
+  writeLS(LS.pending, p); writeLS(LS.data, state.days);
+  updateSyncFlag(); scheduleSync();
+}
+function applyPending(days, p) {
+  const m = new Map(days.map(r => [r.date, r]));
+  for (const [d, r] of Object.entries(p)) { if (r) m.set(d, r); else m.delete(d); }
+  return normalize([...m.values()]);
+}
+const canPush = c => !!(c.owner && c.repo && c.token);
+
+async function fetchRemote(c) {
+  if (c.owner && c.repo) {
+    try {
+      const cur = await ghReq(c);
+      if (!cur) return { days: [], sha: null, api: true };
+      if (!cur.content && cur.download_url) {          // >1 MB files come without inline content
+        const r = await fetch(cur.download_url, { cache: 'no-store' });
+        return { days: normalize(await r.json()), sha: cur.sha, api: true };
+      }
+      return { days: normalize(JSON.parse(unb64(cur.content))), sha: cur.sha, api: true };
+    } catch (e) { if (canPush(c)) throw e; /* else fall through to the Pages copy */ }
+  }
+  const res = await fetch('data/training.json?t=' + Date.now(), { cache: 'no-store' });
+  if (!res.ok) throw new Error('could not load data (' + res.status + ')');
+  return { days: normalize(await res.json()), sha: undefined, api: false };
+}
 
 async function loadData() {
   const local = readLS(LS.data);
-  if (local && local.length) { state.days = normalize(local); $('#dirtyFlag').hidden = !readLS(LS.dirty); return 'local'; }
-  try {
-    const res = await fetch('data/training.json', { cache: 'no-store' });
-    if (!res.ok) throw new Error(res.status);
-    state.days = normalize(await res.json());
-    return 'repo';
-  } catch (e) {
+  if (local && local.length) { state.days = normalize(local); return 'local'; }
+  try { state.days = (await fetchRemote(state.gh)).days; writeLS(LS.data, state.days); return 'repo'; }
+  catch (e) {
     if (window.SEED_DATA) { state.days = normalize(window.SEED_DATA); return 'seed'; }
     state.days = []; return 'empty';
   }
+}
+
+let syncRun = null, syncAgain = false, syncTimer = null, syncErr = '';
+function scheduleSync(ms = 1500) { clearTimeout(syncTimer); syncTimer = setTimeout(sync, ms); }
+function sync() {
+  if (syncRun) { syncAgain = true; return syncRun; }
+  syncRun = (async () => {
+    try { do { syncAgain = false; await syncOnce(); } while (syncAgain); }
+    finally { syncRun = null; updateSyncFlag(); }
+  })();
+  return syncRun;
+}
+async function syncOnce() {
+  const c = state.gh;
+  if (!navigator.onLine) { syncErr = 'offline'; return; }
+  updateSyncFlag('syncing…');
+  for (let attempt = 0; attempt < 3; attempt++) {
+    let remote;
+    try { remote = await fetchRemote(c); } catch (e) { syncErr = e.message; ghStatus(e.message, 'err'); return; }
+    // one-time migration from the old "dirty" flag: local days that differ from the repo win
+    if (readLS(LS.dirty)) {
+      const rm = new Map(remote.days.map(r => [r.date, JSON.stringify(r)])), p = pendingGet();
+      for (const r of state.days) if (rm.get(r.date) !== JSON.stringify(r) && !(r.date in p)) p[r.date] = r;
+      writeLS(LS.pending, p); delLS(LS.dirty);
+    }
+    const pend = pendingGet(), snap = JSON.stringify(pend);
+    const merged = applyPending(remote.days, pend);
+    const needPush = Object.keys(pend).length && JSON.stringify(merged) !== JSON.stringify(remote.days);
+    if (needPush) {
+      if (!canPush(c) || !remote.api) {
+        syncErr = 'add a GitHub token in the Data tab to sync edits';
+        adopt(merged); return;
+      }
+      try {
+        const content = JSON.stringify(merged, null, 0).replace(/\},\{/g, '},\n{');
+        await ghReq(c, 'PUT', { message: `Training log update ${todayIso()}`, content: b64(content), branch: c.branch, sha: remote.sha || undefined });
+      } catch (e) {
+        if (/^(409|422)/.test(e.message) && attempt < 2) continue;   // someone else committed first — refetch & retry
+        syncErr = e.message; ghStatus(e.message, 'err'); adopt(merged); return;
+      }
+    }
+    // clear only the pending edits that were in this snapshot (newer edits stay queued)
+    const now = pendingGet(), sent = JSON.parse(snap);
+    for (const d of Object.keys(sent)) if (JSON.stringify(now[d]) === JSON.stringify(sent[d])) delete now[d];
+    writeLS(LS.pending, now);
+    syncErr = '';
+    ghStatus(needPush ? 'synced ✓ (pushed)' : 'synced ✓', 'ok');
+    adopt(applyPending(merged, now));
+    return;
+  }
+}
+function adopt(days) {
+  const changed = JSON.stringify(days) !== JSON.stringify(state.days);
+  state.days = days; writeLS(LS.data, days);
+  if (changed && state.tab !== 'entry') renderAll(); else renderChrome();
+}
+function updateSyncFlag(busy) {
+  const f = $('#dirtyFlag'); if (!f) return;
+  const n = Object.keys(pendingGet()).length;
+  f.className = 'dirty';
+  if (busy) { f.textContent = '⟳ ' + busy; f.hidden = false; }
+  else if (syncErr) { f.textContent = (n ? `● ${n} unsynced · ` : '● ') + syncErr; f.hidden = false; f.classList.add('err'); }
+  else if (n) { f.textContent = `● ${n} unsynced`; f.hidden = false; }
+  else { f.textContent = '✓ synced'; f.hidden = false; f.classList.add('ok'); }
 }
 
 function upsertDay(rec) {
@@ -101,7 +196,7 @@ function upsertDay(rec) {
   if (empty) { if (i >= 0) state.days.splice(i, 1); }
   else if (i >= 0) state.days[i] = rec; else state.days.push(rec);
   state.days = normalize(state.days);
-  persist();
+  persist([rec.date]);
 }
 
 // continuous day series for the selected range (fills gaps with empty days)
@@ -957,7 +1052,7 @@ function importText(name, text) {
   try { arr = /\.csv$/i.test(name) ? parseCSV(text) : JSON.parse(text); } catch (e) { return toast('Could not read that file'); }
   const inc = normalize(arr); if (!inc.length) return toast('No valid days found');
   const m = byDate(); for (const r of inc) m.set(r.date, r);
-  state.days = normalize([...m.values()]); persist(); renderAll(); toast(`Imported ${inc.length} days`);
+  state.days = normalize([...m.values()]); persist(inc.map(r => r.date)); renderAll(); toast(`Imported ${inc.length} days`);
 }
 const b64 = s => btoa(unescape(encodeURIComponent(s)));
 const unb64 = s => decodeURIComponent(escape(atob(s.replace(/\n/g, ''))));
@@ -972,26 +1067,9 @@ async function ghReq(c, method = 'GET', body) {
   if (!res.ok && !(method === 'GET' && res.status === 404)) { const j = await res.json().catch(() => ({})); throw new Error(`${res.status} ${j.message || ''}`); }
   return res.status === 404 ? null : res.json();
 }
-async function ghPush() {
-  const c = ghCfg(); if (!c.owner || !c.repo || !c.token) return ghStatus('fill owner, repo & token', 'err');
-  try {
-    ghStatus('pushing…');
-    const cur = await ghReq(c);
-    const content = JSON.stringify(state.days, null, 0).replace(/\},\{/g, '},\n{');
-    await ghReq(c, 'PUT', { message: `Training log update ${todayIso()}`, content: b64(content), branch: c.branch, sha: cur && cur.sha });
-    writeLS(LS.dirty, false); $('#dirtyFlag').hidden = true;
-    ghStatus('pushed ✓ — site updates in ~1 min', 'ok'); toast('Pushed to GitHub');
-  } catch (e) { ghStatus(e.message, 'err'); }
-}
-async function ghPull() {
+async function ghSyncNow() {
   const c = ghCfg(); if (!c.owner || !c.repo) return ghStatus('fill owner & repo', 'err');
-  try {
-    ghStatus('pulling…');
-    const cur = await ghReq(c); if (!cur) return ghStatus('file not found', 'err');
-    state.days = normalize(JSON.parse(unb64(cur.content)));
-    writeLS(LS.data, state.days); writeLS(LS.dirty, false); $('#dirtyFlag').hidden = true;
-    renderAll(); ghStatus(`pulled ${state.days.length} days ✓`, 'ok');
-  } catch (e) { ghStatus(e.message, 'err'); }
+  ghStatus('syncing…'); await sync();
 }
 
 function renderAllTable() {
@@ -1061,7 +1139,8 @@ function bind() {
   drop.ondrop = async e => { e.preventDefault(); drop.classList.remove('over'); const f = e.dataTransfer.files[0]; if (f) importText(f.name, await f.text()); };
   $('#resetRepo').onclick = async () => {
     if (!confirm('Throw away edits saved in this browser and reload data/training.json from the site?')) return;
-    delLS(LS.data); delLS(LS.dirty); await loadData(); renderAll(); toast('Reloaded repo data');
+    delLS(LS.data); delLS(LS.dirty); delLS(LS.pending); syncErr = '';
+    state.days = []; await sync(); renderAll(); toast('Reloaded repo data');
   };
   // GitHub — prefill owner/repo when hosted on *.github.io
   if (!state.gh.owner && /\.github\.io$/.test(location.hostname)) {
@@ -1070,7 +1149,11 @@ function bind() {
     state.gh.repo = seg && !seg.includes('.') ? seg : `${state.gh.owner}.github.io`;
   }
   for (const k of ['owner', 'repo', 'branch', 'path', 'token']) $('#gh' + k[0].toUpperCase() + k.slice(1)).value = state.gh[k] || '';
-  $('#ghPush').onclick = ghPush; $('#ghPull').onclick = ghPull;
+  $('#ghSync').onclick = ghSyncNow;
+  for (const k of ['Owner', 'Repo', 'Branch', 'Path', 'Token']) $('#gh' + k).onchange = () => { ghCfg(); sync(); };
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sync(); });
+  addEventListener('online', () => sync());
+  setInterval(() => { if (document.visibilityState === 'visible') sync(); }, 120000);
 
   let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => (RENDER[state.tab] || (() => {}))(), 150); });
   addEventListener('keydown', e => { if (e.key === 'n' && !/input|textarea|select/i.test(document.activeElement.tagName)) { fillEntry(todayIso()); switchTab('entry'); } });
@@ -1089,4 +1172,5 @@ function renderLegends() {
   const h = location.hash.slice(1);
   if (h === 'entry') fillEntry(todayIso());
   switchTab(RENDER[h] ? h : 'dash');
+  updateSyncFlag(); sync();
 })();
