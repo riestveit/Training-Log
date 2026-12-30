@@ -134,7 +134,7 @@
 {"date":"2026-11-09","sleep":6.55,"other_min":45,"tl":70},
 {"date":"2026-11-10","sleep":8.15,"run_min":57,"run_mi":6.4,"run_vert":1014,"tl":159},
 {"date":"2026-11-11","sleep":7.883,"bike_min":60,"bike_mi":15.8,"tl":62},
-{"date":"2026-11-12","sleep":8.083,"run_min":101,"run_mi":12.38,"run_vert":413,"sessions":2,"tl":286},
+{"date":"2026-11-12","sleep":8.083,"run_min":101,"run_mi":12.38,"run_vert":413,"sessions":2,"tl":286,"rpf":7},
 {"date":"2026-11-13","sleep":8.05,"other_min":210,"tl":228,"rpf":8,"notes":"ice skated 30 miles"},
 {"date":"2026-11-14","sleep":7.333,"other_min":272,"tl":277,"rpf":8,"notes":"ice skated 50 miles idgaf"},
 {"date":"2026-11-15","sleep":10,"bc_min":164,"tl":264,"rpf":9,"notes":"5 laps of AV"},
