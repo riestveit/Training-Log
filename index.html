@@ -137,27 +137,45 @@
 
   <!-- LOAD -->
   <section class="tab" id="tab-load">
-    <div class="kpis" id="loadKpis"></div>
     <div class="card">
-      <div class="card-h"><h2>Fitness · Fatigue · Form</h2>
-        <span class="sub">42-day vs 7-day weighted load</span>
-        <div class="seg sm" id="loadSrc"><button data-l="min" class="on">Minutes</button><button data-l="tl">TL</button></div>
+      <div class="card-h"><h2>Training load</h2><span class="sub" id="ldSub"></span>
+        <div class="seg sm" id="loadSrc"><button data-l="tl">TL</button><button data-l="min">Minutes</button></div>
       </div>
-      <div class="legend" id="pmcLegend"></div>
-      <div class="chart" id="c-pmc" data-h="320"></div>
-      <p class="hint">Fitness = long-term average load. Fatigue = recent load. Form = fitness − fatigue: negative means you're carrying fatigue, positive means fresh. "TL" uses your logged training load (only logged since September).</p>
+      <div class="ctls">
+        <div class="ctl"><span class="k">Range</span>
+          <div class="seg sm" id="ldRange"><button data-r="30">30D</button><button data-r="90">90D</button><button data-r="182">6M</button><button data-r="all">ALL</button></div>
+          <span class="dates"><input type="date" id="ldFrom" aria-label="From date"><i>–</i><input type="date" id="ldTo" aria-label="To date"></span>
+        </div>
+        <div class="ctl"><span class="k">Bin size</span>
+          <div class="seg sm" id="ldBin"><button data-b="day">Day</button><button data-b="d3">3 days</button><button data-b="week">Week</button><button data-b="w2">2 weeks</button><button data-b="month">Month</button></div>
+        </div>
+        <div class="ctl"><span class="k">Averages</span>
+          <div class="chips" id="ldAvgs"></div>
+          <span class="custom"><input type="number" id="ldCustom" min="2" max="180" step="1" inputmode="numeric" placeholder="other" aria-label="Custom average length in days"> days</span>
+        </div>
+      </div>
+      <div class="legend" id="ldLegend"></div>
+      <div class="chart" id="c-load" data-h="340"></div>
+      <p class="hint" id="ldHint"></p>
     </div>
-    <div class="grid g-1-1">
-      <div class="card">
-        <div class="card-h"><h2>Acute : chronic ratio</h2><span class="sub">7-day load ÷ 28-day avg · 0.8–1.3 band shaded</span></div>
-        <div class="chart" id="c-acwr" data-h="240"></div>
+    <div class="card">
+      <div class="card-h"><h2>Load, sleep &amp; feel</h2><span class="sub" id="trioSub"></span></div>
+      <div class="ctls">
+        <div class="ctl"><span class="k">Range</span>
+          <div class="seg sm" id="trioRange"><button data-r="14">14D</button><button data-r="30">30D</button><button data-r="90">90D</button><button data-r="all">ALL</button></div>
+        </div>
+        <div class="ctl"><span class="k">Lines</span>
+          <div class="seg sm" id="trioSmooth"><button data-n="1">Daily</button><button data-n="7">7-day avg</button></div>
+        </div>
+        <div class="ctl"><span class="k">Show</span><div class="chips" id="trioShow"></div></div>
       </div>
+      <div class="chart" id="c-trio" data-h="320"></div>
+    </div>
+    <div class="grid g-1-1-1">
       <div class="card">
         <div class="card-h"><h2>Daily load</h2><span class="sub" id="dailyLoadSub">minutes</span></div>
         <div class="chart" id="c-dailyLoad" data-h="240"></div>
       </div>
-    </div>
-    <div class="grid g-1-1">
       <div class="card">
         <div class="card-h"><h2>Week-over-week ramp</h2><span class="sub">% change in weekly hours</span></div>
         <div class="chart" id="c-ramp" data-h="240"></div>
@@ -179,7 +197,8 @@
     </div>
     <div class="grid g-1-1">
       <div class="card">
-        <div class="card-h"><h2>Sleep distribution</h2><span class="sub">nights per bucket</span></div>
+        <div class="card-h"><h2>Sleep distribution</h2><span class="sub">nights per bucket</span>
+          <div class="seg sm" id="sleepBin"><button data-m="15">15 min</button><button data-m="30">30 min</button><button data-m="60">1 h</button></div></div>
         <div class="chart" id="c-sleepHist" data-h="240"></div>
       </div>
       <div class="card">

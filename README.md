@@ -51,8 +51,9 @@ then commit the new JSON. CSV import/export is also on the Data tab.
   daily heatmap, sport mix, cumulative miles & vert, monthly totals, personal records.
 * **Running** — weekly flat conversion (miles + vert/528), weekly vert, long-run progression,
   steepness-vs-pace bubble chart, distance spread, biggest days table.
-* **Load** — fitness/fatigue/form (42/7-day EWMA, minutes or TL), acute:chronic ratio with
-  sweet-spot band, daily load, week-over-week ramp, training by weekday.
+* **Load** — training load (TL or minutes) with adjustable time range, bin size and rolling
+  averages; load, sleep and feel on one plot; daily load, week-over-week ramp, training by
+  weekday.
 * **Recovery** — nightly sleep with 7-night average, sleep distribution, sleep vs training,
   feel (RPF), active vs rest days.
 * **Calendar** — month grid with per-sport chips, sleep, notes and weekly totals.

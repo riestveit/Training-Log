@@ -13,7 +13,7 @@ const SPORTS = [
 ];
 const SP = Object.fromEntries(SPORTS.map(s => [s.key, s]));
 const FT_PER_FLAT_MI = 528;
-const LS = { data: 'basecamp.data.v1', dirty: 'basecamp.dirty', pending: 'basecamp.pending', gh: 'basecamp.gh' };
+const LS = { data: 'basecamp.data.v1', dirty: 'basecamp.dirty', pending: 'basecamp.pending', gh: 'basecamp.gh', ui: 'basecamp.ui' };
 const FIELDS = ['sleep','run_min','run_mi','run_vert','bike_min','bike_mi','bike_vert','nordic_min','nordic_mi','nordic_vert','bc_min','bc_mi','bc_vert','other_min','other_mi','other_vert','sessions','workout','tl','rpf'];
 const C = { seq: ['#232b36','#184f95','#256abf','#3987e5','#6da7ec','#9ec5f4'], sleep: '#9085e9', good: '#0ca30c', warn: '#c98500', crit: '#e66767', muted: '#8d8c84', text: '#f0efec' };
 
@@ -21,7 +21,11 @@ const state = {
   days: [],                    // sorted day records
   range: 'all',
   sports: new Set(SPORTS.map(s => s.key)),
-  loadSrc: 'min',
+  loadSrc: 'tl',
+  // Load tab plots. range null = follow the filter at the top of the page
+  load: { range: null, from: '', to: '', bin: 'day', avgs: [7, 28], custom: 0 },
+  trio: { range: '30', smooth: 1, show: ['load', 'sleep', 'feel'] },
+  sleepBin: 30,
   rollMetric: 'hours',
   tab: 'dash',
   calMonth: null,
@@ -53,8 +57,6 @@ const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '
 const today = () => { const t = new Date(); t.setHours(12, 0, 0, 0); return t; };
 const todayIso = () => iso(today());
 const g = (r, k) => (r && +r[k]) || 0;
-// ratio shown both ways, e.g. "1.24:1 · 1:0.81"
-const ratio2 = v => (!isFinite(v) || v <= 0) ? '—' : `${n2(v)}:1 · 1:${n2(1 / v)}`;
 
 function sportMin(r, key) { return g(r, key + '_min'); }
 function dayMin(r, sports = state.sports) { let s = 0; for (const k of sports) s += sportMin(r, k); return s; }
@@ -405,6 +407,72 @@ function lines(host, o) {
   if (o.onClick) { ov.style.cursor = 'pointer'; ov.addEventListener('click', e => { const bb = F.svg.getBoundingClientRect(); const px = (e.clientX - bb.left) * (F.w / bb.width); o.onClick(Math.max(0, Math.min(n - 1, Math.round((px - F.m.l) / (F.iw / Math.max(1, n - 1)))))); }); }
 }
 
+/* Bars over a daily time axis with lines on top.
+   opts: days: Date[], bins[{i0,i1,v}], barColor, lines[{label,color,vals[],right,dots,fmt}], marks[day index],
+   left/right axis titles, right: {max, ticks, fmt}, binLabel(b), tip(i)->html, onClick(i), endLabels */
+function barsLines(host, o) {
+  const F = frame(host, Object.assign({}, o, { m: Object.assign({ t: 26, r: o.right ? 40 : 46 }, o.m || {}) }));
+  const n = o.days.length;
+  const vals = [...o.bins.map(b => b.v), ...o.lines.filter(l => !l.right).flatMap(l => l.vals)].filter(v => v != null);
+  if (!n || !(vals.length || o.lines.some(l => l.vals.some(v => v != null)))) return emptyMsg(F, o.emptyText);
+  const max = Math.max(1, ...vals);
+  let ticks, hi;
+  if (o.right) {        // same number of steps on both sides, so one set of gridlines serves both
+    const k = o.right.ticks.length - 1;
+    const step = [5, 10, 15, 20, 25, 30, 40, 50, 75, 100, 125, 150, 200, 250, 300, 400, 500].find(s => s * k >= max) || Math.ceil(max / k);
+    ticks = o.right.ticks.map((_, i) => i * step); hi = step * k;
+  } else { const nt = niceTicks(0, max, 4); ticks = nt.ticks; hi = nt.hi; }
+  const y = lin(0, hi, F.m.t + F.ih, F.m.t), y2 = o.right ? lin(0, o.right.max, F.m.t + F.ih, F.m.t) : null;
+  if (!o.right || o.bins.length) yAxis(F, y, ticks);
+  else yAxis(F, y, ticks, () => '');
+  if (o.right) o.right.ticks.forEach(t => { el('text', { x: F.w - F.m.r + 8, y: y2(t) + 3.5 }, F.svg).textContent = t; });
+  if (o.leftTitle) el('text', { x: 0, y: 11, class: 'axt' }, F.svg).textContent = o.leftTitle;
+  if (o.right) el('text', { x: F.w, y: 11, 'text-anchor': 'end', class: 'axt' }, F.svg).textContent = o.right.title;
+  const band = F.iw / n, x = i => F.m.l + band * (i + .5);
+  const hl = el('rect', { y: F.m.t, height: F.ih, class: 'hl', opacity: 0 }, F.svg);
+  const binOf = [];
+  for (const b of o.bins) {
+    for (let i = b.i0; i <= b.i1; i++) binOf[i] = b;
+    if (!b.v) continue;
+    const w = band * (b.i1 - b.i0 + 1), gap = Math.min(2, w * .3);
+    el('path', { d: topRound(F.m.l + band * b.i0 + gap / 2, y(b.v), w - gap, y(0) - y(b.v), Math.min(4, (w - gap) / 3)), fill: o.barColor }, F.svg);
+  }
+  for (const i of (o.marks || [])) el('circle', { cx: x(i), cy: y(0) - 5, r: Math.min(2, band / 2), fill: 'none', stroke: C.muted }, F.svg);
+  const yy = l => l.right ? y2 : y;
+  for (const l of o.lines) {
+    let d = '', pen = false;
+    l.vals.forEach((v, i) => { if (v == null) { pen = false; return; } d += (pen ? 'L' : 'M') + x(i).toFixed(1) + ',' + yy(l)(v).toFixed(1); pen = true; });
+    el('path', { d, fill: 'none', stroke: l.color, 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }, F.svg);
+    if (l.dots) l.vals.forEach((v, i) => { if (v != null) el('circle', { cx: x(i), cy: yy(l)(v), r: 4, fill: l.color, stroke: '#1a1a19', 'stroke-width': 2 }, F.svg); });
+  }
+  if (o.endLabels) {    // value at the end of each line; skipped where two would overlap
+    const used = [];
+    for (const l of o.lines) {
+      const v = l.vals[n - 1]; if (v == null) continue;
+      const ly = yy(l)(v) + 4; if (used.some(u => Math.abs(u - ly) < 12)) continue;
+      used.push(ly); el('text', { x: F.w - F.m.r + 6, y: ly, class: 'lbl' }, F.svg).textContent = n0(v);
+    }
+  }
+  // x labels, one per bin where they fit
+  const lb = o.labelBins || o.bins, every = Math.max(1, Math.ceil(lb.length / Math.max(1, Math.floor(F.iw / 62))));
+  const gx = el('g', {}, F.svg);
+  lb.forEach((b, k) => { if (k % every) return; el('text', { x: F.m.l + band * (b.i0 + b.i1 + 1) / 2, y: F.h - F.m.b + 17, 'text-anchor': 'middle' }, gx).textContent = o.binLabel(b); });
+  // hover
+  const cross = el('line', { y1: F.m.t, y2: F.m.t + F.ih, stroke: '#6b6a64', opacity: 0 }, F.svg);
+  const dots = o.lines.map(l => el('circle', { r: 4.5, fill: l.color, stroke: '#1a1a19', 'stroke-width': 2, opacity: 0 }, F.svg));
+  const ov = el('rect', { x: F.m.l, y: F.m.t, width: F.iw, height: F.ih, fill: 'transparent' }, F.svg);
+  const at = e => { const bb = F.svg.getBoundingClientRect(); return Math.max(0, Math.min(n - 1, Math.floor(((e.clientX - bb.left) * (F.w / bb.width) - F.m.l) / band))); };
+  ov.addEventListener('mousemove', e => {
+    const i = at(e), b = binOf[i];
+    cross.setAttribute('x1', x(i)); cross.setAttribute('x2', x(i)); cross.setAttribute('opacity', 1);
+    if (b) { hl.setAttribute('x', F.m.l + band * b.i0); hl.setAttribute('width', band * (b.i1 - b.i0 + 1)); } hl.setAttribute('opacity', b ? 1 : 0);
+    o.lines.forEach((l, k) => { const v = l.vals[i]; dots[k].setAttribute('opacity', v == null ? 0 : 1); if (v != null) { dots[k].setAttribute('cx', x(i)); dots[k].setAttribute('cy', yy(l)(v)); } });
+    tip.show(e, o.tip(i, b));
+  });
+  ov.addEventListener('mouseleave', () => { tip.hide(); cross.setAttribute('opacity', 0); hl.setAttribute('opacity', 0); dots.forEach(d => d.setAttribute('opacity', 0)); });
+  if (o.onClick) { ov.style.cursor = 'pointer'; ov.addEventListener('click', e => { if (e.pointerType !== 'touch') o.onClick(at(e)); }); }
+}
+
 /* Scatter. pts[{x,y,r,color,tip,date}] */
 function scatter(host, o) {
   const F = frame(host, Object.assign({ m: { l: 48, r: 16, t: 14, b: 40 } }, o));
@@ -521,24 +589,43 @@ function sparkline(vals, color, w = 70, h = 26) {
 }
 
 // ───────────────────────── analytics ─────────────────────────
-function loadOf(r) { return state.loadSrc === 'tl' ? g(r, 'tl') : dayMin(r); }
-function pmc() {
-  // full history so the EWMAs are warmed up, then cut to range
+/* One entry per day of the full history: { r, L, missing }. L = null means "unknown", so averages skip it:
+   a day with training but no TL logged, or today before anything is logged. Rest days are a real 0. */
+function loadDays() {
   if (!state.days.length) return [];
-  const all = series(D(state.days[0].date), rangeBounds()[1]);
-  let ctl = 0, atl = 0; const out = [];
-  const kC = 1 - Math.exp(-1 / 42), kA = 1 - Math.exp(-1 / 7);
-  const loads = all.map(loadOf);
-  all.forEach((r, i) => {
-    const L = loads[i];
-    const tsb = ctl - atl;
-    ctl += (L - ctl) * kC; atl += (L - atl) * kA;
-    const a7 = sum(loads.slice(Math.max(0, i - 6), i + 1)) / 7;
-    const c28 = sum(loads.slice(Math.max(0, i - 27), i + 1)) / 28;
-    out.push({ r, L, ctl, atl, tsb, acwr: i >= 27 && c28 > 0 ? a7 / c28 : null });
+  const tl = state.loadSrc === 'tl', td = todayIso();
+  const first = tl ? state.days.find(r => g(r, 'tl')) : state.days[0];
+  if (!first) return [];
+  return series(D(first.date), rangeBounds()[1]).map(r => {
+    const v = tl ? g(r, 'tl') : dayMin(r), act = isActive(r), missing = tl && act && !v;
+    return { r, L: missing || (!v && !act && r.date === td) ? null : v, missing };
   });
-  const [s] = rangeBounds();
-  return out.filter(p => D(p.r.date) >= s);
+}
+// average per day over the last n days; needs a full window with at least half its days known
+function rollAvg(P, n) {
+  return P.map((_, i) => {
+    if (i < n - 1) return null;
+    const w = P.slice(i - n + 1, i + 1).map(p => p.L).filter(v => v != null);
+    return w.length * 2 >= n ? mean(w) : null;
+  });
+}
+const dayNo = d => Math.round((d - new Date(2024, 0, 1, 12)) / 864e5);   // Mon Jan 1 2024 = 0
+function binStart(d, bin) {
+  if (bin === 'd3') return addDays(d, -(((dayNo(d) % 3) + 3) % 3));
+  if (bin === 'week') return monday(d);
+  if (bin === 'w2') return addDays(d, -(((dayNo(d) % 14) + 14) % 14));
+  if (bin === 'month') return new Date(d.getFullYear(), d.getMonth(), 1, 12);
+  return d;
+}
+function binDays(P, bin) {
+  const out = []; let key = null;
+  P.forEach((p, i) => {
+    const k = iso(binStart(D(p.r.date), bin));
+    if (k !== key) { out.push({ i0: i, i1: i, L: [] }); key = k; }
+    const b = out[out.length - 1]; b.i1 = i; if (p.L != null) b.L.push(p.L);
+  });
+  for (const b of out) { b.total = sum(b.L); b.v = b.L.length ? mean(b.L) : null; }
+  return out;
 }
 
 function streaks(days) {
@@ -689,7 +776,6 @@ function renderRolling() {
       const j = i0 + i; let h = tipRow('That day', raw[i] ? M.fmt(raw[i]) + ' ' + M.unit : 'rest');
       const out = j >= 7 ? v[j - 7] : 0;
       if (!M.avg && j >= 7) h += tipRow('Dropped out of window', out ? M.fmt(out) : '0');
-      if (a7[i] != null && a28[i]) h += `<div class="n">7-day vs 28-day: ${ratio2(a7[i] / a28[i])}</div>`;
       return h;
     },
     onClick: i => openEntry(days[i].date),
@@ -700,11 +786,9 @@ function renderRolling() {
   const [cur] = valid[valid.length - 1];
   const wkAgo = a7[a7.length - 8], pk = valid.reduce((b, p) => p[0] > b[0] ? p : b), lo = valid.reduce((b, p) => p[0] < b[0] ? p : b);
   const chg = wkAgo ? (cur - wkAgo) / wkAgo * 100 : null;
-  const c28 = a28[a28.length - 1];
   $('#rollStats').innerHTML =
     `<span><b>${M.fmt(cur)}</b>${M.unit} right now</span>` +
     (chg != null ? `<span><b class="${chg >= 0 ? 'up' : 'down'}">${chg >= 0 ? '▲' : '▼'} ${Math.abs(chg).toFixed(0)}%</b>vs 7 days ago</span>` : '') +
-    (c28 ? `<span><b>${ratio2(cur / c28)}</b>7-day vs 28-day trend</span>` : '') +
     `<span><b>${M.fmt(pk[0])}</b>peak · ${fmtD(D(days[pk[1]].date))}</span>` +
     `<span><b>${M.fmt(lo[0])}</b>low · ${fmtD(D(days[lo[1]].date))}</span>`;
 }
@@ -791,38 +875,100 @@ function renderRun() {
   $$('#runTop tbody tr').forEach(tr => tr.onclick = () => openEntry(tr.dataset.date));
 }
 
-function renderLoad() {
-  const P = pmc();
-  const { days, wk } = ctx();
-  const last = P[P.length - 1] || { ctl: 0, atl: 0, tsb: 0, acwr: null };
-  const unit = state.loadSrc === 'tl' ? 'TL' : 'min';
-  const formState = last.tsb < -25 ? ['Overreaching', 'crit'] : last.tsb < -10 ? ['Building', 'warn'] : last.tsb < 5 ? ['Balanced', 'good'] : ['Fresh', 'good'];
-  const ac = last.acwr;
-  const acState = ac == null ? '' : ac > 1.5 ? '⚠ spike — high injury risk zone' : ac > 1.3 ? 'above sweet spot' : ac >= 0.8 ? '✓ in the 0.8–1.3 sweet spot' : 'below — detraining';
-  const wkH = wk.map(w => sum(w.days.map(r => dayMin(r) / 60)));
-  const thisW = wkH[wkH.length - 1] || 0, prev4 = mean(wkH.slice(-5, -1).filter((_, i, a) => true));
-  $('#loadKpis').innerHTML =
-    kpiHTML('Fitness', n0(last.ctl), unit + '/day', '42-day weighted avg', sparkline(P.map(p => p.ctl), SP.run.color)) +
-    kpiHTML('Fatigue', n0(last.atl), unit + '/day', '7-day weighted avg', sparkline(P.map(p => p.atl), SP.bike.color)) +
-    kpiHTML('Form', (last.tsb > 0 ? '+' : '') + n0(last.tsb), '', `<span style="color:var(--${formState[1]})">● ${formState[0]}</span>`, sparkline(P.map(p => p.tsb), SP.nordic.color)) +
-    kpiHTML('Acute : chronic', ac == null ? '—' : n2(ac), '', ac == null ? 'needs 28 days' : `${ratio2(ac)}<br>${acState}`) +
-    kpiHTML('This week vs last 4', prev4 ? n2(thisW / prev4) : '—', '', prev4 ? ratio2(thisW / prev4) : 'not enough weeks');
+const LOAD_BAR = '#5f7288';
+const AVG_DAYS = [7, 14, 28, 42];
+const AVG_COLOR = { 7: '#d95926', 14: '#c98500', 28: '#199e70', 42: '#9085e9' }, AVG_CUSTOM = '#d55181';
+const binName = { day: 'day', d3: '3 days', week: 'week', w2: '2 weeks', month: 'month' };
+function saveUI() { const { bin, avgs, custom } = state.load; writeLS(LS.ui, { bin, avgs, custom, loadSrc: state.loadSrc, sleepBin: state.sleepBin }); }
+const setOn = (sel, key, val) => $$(sel + ' button').forEach(b => { const on = b.dataset[key] === String(val); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
 
-  $('#pmcLegend').innerHTML = legendHTML([{ label: 'Fitness', color: SP.run.color, kind: 'line' }, { label: 'Fatigue', color: SP.bike.color, kind: 'line' }, { label: 'Form', color: SP.nordic.color, kind: 'line' }]);
-  const xs = P.map(p => D(p.r.date));
-  lines($('#c-pmc'), {
-    xs, series: [
-      { label: 'Fitness', color: SP.run.color, vals: P.map(p => p.ctl), width: 2.5, area: true },
-      { label: 'Fatigue', color: SP.bike.color, vals: P.map(p => p.atl) },
-      { label: 'Form', color: SP.nordic.color, vals: P.map(p => p.tsb) },
-    ], fmt: n0, tipExtra: i => tipRow('Load that day', n0(P[i].L) + ' ' + unit) + (P[i].r.notes ? `<div class="n">${esc(P[i].r.notes)}</div>` : ''),
-    onClick: i => openEntry(P[i].r.date), endLabels: true, m: { r: 40 },
+function renderLoadPlot(P, unit) {
+  const o = state.load, last = P.length ? D(P[P.length - 1].r.date) : today(), first = P.length ? D(P[0].r.date) : today();
+  const range = o.range || state.range;
+  let from = first, to = last;
+  if (range === 'custom') { from = o.from ? D(o.from) : first; to = o.to ? D(o.to) : last; if (from > to) [from, to] = [to, from]; }
+  else if (range === 'ytd') from = new Date(last.getFullYear(), 0, 1, 12);
+  else if (range !== 'all') from = addDays(last, -(+range) + 1);
+  if (from < first) from = first; if (to > last) to = last;
+  $('#ldFrom').value = iso(from); $('#ldTo').value = iso(to);
+  for (const s of ['#ldFrom', '#ldTo']) { $(s).min = iso(first); $(s).max = iso(last); }
+  setOn('#ldRange', 'r', range); setOn('#ldBin', 'b', o.bin); setOn('#loadSrc', 'l', state.loadSrc);
+  const avgs = [...o.avgs.map(d => ({ d, color: AVG_COLOR[d] })), ...(o.custom && !o.avgs.includes(o.custom) ? [{ d: o.custom, color: AVG_CUSTOM }] : [])].sort((a, b) => a.d - b.d);
+  $('#ldAvgs').innerHTML = AVG_DAYS.map(d => `<button type="button" class="chip ${o.avgs.includes(d) ? '' : 'off'}" data-d="${d}" aria-pressed="${o.avgs.includes(d)}"><i style="background:${AVG_COLOR[d]}"></i>${d}-day</button>`).join('');
+  $$('#ldAvgs .chip').forEach(c => c.onclick = () => { const d = +c.dataset.d; o.avgs = o.avgs.includes(d) ? o.avgs.filter(x => x !== d) : [...o.avgs, d]; saveUI(); renderLoad(); });
+  if (document.activeElement !== $('#ldCustom')) $('#ldCustom').value = o.custom || '';
+
+  // whole bins only, so a week bar never changes height because the range cut it in half
+  const b0 = binStart(from, o.bin), b1 = binStart(to, o.bin);
+  const keep = P.map((p, i) => i).filter(i => { const b = binStart(D(P[i].r.date), o.bin); return b >= b0 && b <= b1; });
+  const V = keep.map(i => P[i]), bins = binDays(V, o.bin), dates = V.map(p => D(p.r.date));
+  const lines = avgs.map(a => { const all = rollAvg(P, a.d); return { label: `${a.d}-day average`, color: a.color, vals: keep.map(i => all[i]) }; });
+  const span = b => o.bin === 'day' ? fmtD(dates[b.i0]) : `${fmtD(dates[b.i0])} – ${fmtD(dates[b.i1])}`;
+  $('#ldSub').textContent = o.bin === 'day' ? `${unit} per day` : `average ${unit} per day in each ${o.bin === 'd3' ? '3-day bin' : o.bin === 'w2' ? '2-week bin' : binName[o.bin]}`;
+  $('#ldLegend').innerHTML = legendHTML([{ label: o.bin === 'day' ? 'Daily load' : `Load by ${binName[o.bin]}`, color: LOAD_BAR }, ...lines.map(l => ({ label: l.label, color: l.color, kind: 'line' }))]);
+  barsLines($('#c-load'), {
+    days: dates, bins, lines, barColor: LOAD_BAR, leftTitle: `${unit} / day`, endLabels: true, emptyText: 'No training load in this range',
+    marks: o.bin === 'day' ? V.map((p, i) => p.missing ? i : -1).filter(i => i >= 0) : [],
+    binLabel: b => o.bin === 'month' ? MON[dates[b.i0].getMonth()] : fmtD(dates[b.i0]),
+    tip: (i, b) => {
+      let h = `<b>${fmtDL(dates[i])}</b>` + tipRow('That day', V[i].missing ? 'TL not logged' : V[i].L == null ? 'not logged yet' : V[i].L ? `${n0(V[i].L)} ${unit}` : 'rest', LOAD_BAR);
+      if (o.bin !== 'day' && b && b.v != null) h += tipRow(span(b), `${n0(b.v)} / day`) + tipRow('Total', `${n0(b.total)} ${unit}`);
+      for (const l of lines) if (l.vals[i] != null) h += tipRow(l.label, n0(l.vals[i]), l.color, 'line');
+      return h + (V[i].r.notes ? `<div class="n">${esc(V[i].r.notes)}</div>` : '');
+    },
+    onClick: i => openEntry(V[i].r.date),
   });
-  lines($('#c-acwr'), {
-    xs, series: [{ label: 'A:C ratio', color: C.text, vals: P.map(p => p.acwr) }],
-    band: { lo: 0.8, hi: 1.3 }, refs: [{ y: 1.5, label: '1.5 spike', color: C.crit }], fmt: n2, yfmt: v => v.toFixed(1), yMin: 0,
-    tipExtra: i => P[i].acwr ? `<div class="n">${ratio2(P[i].acwr)}</div>` : '', emptyText: 'Needs 28+ days of history',
+  const miss = V.filter(p => p.missing).length, hint = [];
+  if (o.bin !== 'day') hint.push('Bars show load per day so they line up with the averages; hover for the total.');
+  if (miss) hint.push(`${miss} day${miss > 1 ? 's' : ''} with training but no TL ${miss > 1 ? 'are' : 'is'} left out of the averages, not counted as zero${o.bin === 'day' ? ' (small circles)' : ''}.`);
+  if (state.loadSrc === 'tl' && state.sports.size < SPORTS.length) hint.push('TL is logged per day, not per sport, so the sport filters only apply to Minutes.');
+  $('#ldHint').textContent = hint.join(' '); $('#ldHint').hidden = !hint.length;
+}
+
+function renderTrio(P, unit) {
+  const o = state.trio, end = rangeBounds()[1], range = o.range || state.range;
+  let from = D(state.days.length ? state.days[0].date : todayIso());
+  const lo = range === 'all' ? from : range === 'ytd' ? new Date(end.getFullYear(), 0, 1, 12) : addDays(end, -(+range) + 1);
+  if (lo > from) from = lo;
+  setOn('#trioRange', 'r', range); setOn('#trioSmooth', 'n', o.smooth);
+  const show = k => o.show.includes(k), full = series(D(state.days.length ? state.days[0].date : todayIso()), end);
+  const items = [{ k: 'load', label: unit === 'TL' ? 'Training load' : 'Training minutes', color: LOAD_BAR }, { k: 'sleep', label: 'Sleep', color: C.sleep }, { k: 'feel', label: 'Feel (RPF)', color: SP.bc.color }];
+  $('#trioShow').innerHTML = items.map(i => `<button type="button" class="chip ${show(i.k) ? '' : 'off'}" data-k="${i.k}" aria-pressed="${show(i.k)}"><i style="background:${i.color}"></i>${i.label}</button>`).join('');
+  $$('#trioShow .chip').forEach(c => c.onclick = () => { const k = c.dataset.k; if (show(k)) { if (o.show.length > 1) o.show = o.show.filter(x => x !== k); } else o.show = [...o.show, k]; renderLoad(); });
+  $('#trioSub').textContent = `${unit} on the left · hours slept and feel out of 10 on the right`;
+  const smooth = f => full.map((r, i) => {
+    if (o.smooth === 1) return g(r, f) || null;
+    const w = full.slice(Math.max(0, i - 6), i + 1).map(x => g(x, f)).filter(Boolean); return w.length >= 4 ? mean(w) : null;
   });
+  const i0 = full.findIndex(r => D(r.date) >= from), V = full.slice(i0), dates = V.map(r => D(r.date));
+  const L = new Map(P.map(p => [p.r.date, p])), few = V.length <= 45 && o.smooth === 1;
+  const one = V.map((r, i) => ({ i0: i, i1: i, v: L.has(r.date) ? L.get(r.date).L : null }));
+  const lines = [];
+  if (show('sleep')) lines.push({ label: 'Sleep', color: C.sleep, right: true, dots: few, vals: smooth('sleep').slice(i0) });
+  if (show('feel')) lines.push({ label: 'Feel', color: SP.bc.color, right: true, dots: few, vals: smooth('rpf').slice(i0) });
+  barsLines($('#c-trio'), {
+    days: dates, bins: show('load') ? one : [], labelBins: one, lines, barColor: LOAD_BAR, leftTitle: show('load') ? unit : '',
+    right: { max: 12, ticks: [0, 3, 6, 9, 12], title: 'hours · /10' }, binLabel: b => fmtD(dates[b.i0]),
+    marks: show('load') ? V.map((r, i) => L.has(r.date) && L.get(r.date).missing ? i : -1).filter(i => i >= 0) : [],
+    tip: i => {
+      const r = V[i], p = L.get(r.date); let h = `<b>${fmtDL(dates[i])}</b>`;
+      if (show('load')) h += tipRow(unit === 'TL' ? 'Training load' : 'Minutes', !p || p.L == null ? 'not logged' : p.L ? n0(p.L) : 'rest', LOAD_BAR);
+      if (show('sleep')) h += tipRow('Sleep', g(r, 'sleep') ? hm(r.sleep) : '—', C.sleep, 'line');
+      if (show('feel')) h += tipRow('Feel', g(r, 'rpf') ? r.rpf + '/10' : '—', SP.bc.color, 'line');
+      if (o.smooth > 1) for (const l of lines) if (l.vals[i] != null) h += tipRow(l.label + ', 7-day', l.label === 'Sleep' ? hm(l.vals[i]) : n1(l.vals[i]));
+      return h + (r.notes ? `<div class="n">${esc(r.notes)}</div>` : '');
+    },
+    onClick: i => openEntry(V[i].date),
+  });
+}
+
+function renderLoad() {
+  const all = loadDays(), [rs] = rangeBounds(), P = all.filter(p => D(p.r.date) >= rs);
+  const { days, wk } = ctx();
+  const unit = state.loadSrc === 'tl' ? 'TL' : 'min';
+  const wkH = wk.map(w => sum(w.days.map(r => dayMin(r) / 60)));
+  renderLoadPlot(all, unit);
+  renderTrio(all, unit);
   $('#dailyLoadSub').textContent = state.loadSrc === 'tl' ? 'logged training load (TL)' : 'training minutes';
   bars($('#c-dailyLoad'), {
     labels: P.map(p => fmtD(D(p.r.date))), series: [{ label: unit, color: SP.run.color, vals: P.map(p => p.L) }],
@@ -871,10 +1017,14 @@ function renderRecovery() {
   // overlay the 7-night average onto the same scale
   overlayLine(host, avg7, C.sleep, Math.max(10, ...v));
 
-  const sb = [[0, 6], [6, 7], [7, 8], [8, 9], [9, 10], [10, 24]];
+  // buckets in whole minutes; everything under 4 h goes in one bucket so a rare bad night doesn't stretch the axis
+  const step = state.sleepBin, mins = v.map(x => Math.round(x * 60)), FLOOR = 240, top = Math.max(600, ...mins);
+  const sb = [[0, FLOOR]]; for (let a = FLOOR; a <= top; a += step) sb.push([a, a + step]);
+  setOn('#sleepBin', 'm', step);
   bars($('#c-sleepHist'), {
-    labels: sb.map(([a, b]) => b === 24 ? `${a}h+` : a === 0 ? `<${b}h` : `${a}–${b}h`),
-    series: [{ label: 'Nights', color: C.sleep, vals: sb.map(([a, b]) => v.filter(x => x >= a && x < b).length) }], fmt: n0, maxBar: 60,
+    labels: sb.map(([a]) => a < FLOOR ? '<4h' : a % 60 ? '' : a / 60 + 'h'), maxLabels: sb.length,
+    series: [{ label: 'Nights', color: C.sleep, vals: sb.map(([a, b]) => mins.filter(x => x >= a && x < b).length) }], fmt: n0, maxBar: 60, pad: 0.86,
+    tipTitle: i => sb[i][0] < FLOOR ? 'Under 4:00' : `${hm(sb[i][0] / 60)} to ${hm((sb[i][1] - 1) / 60)}`,
   });
   const pts = days.filter(r => g(r, 'sleep') > 2).map(r => ({
     x: g(r, 'sleep'), y: dayMin(r) / 60, r: 6, color: C.sleep, date: r.date, tip: dayTip(r),
@@ -1102,7 +1252,7 @@ function switchTab(t) {
 function bind() {
   tip.el = $('#tip');
   $$('#tabs button').forEach(b => b.onclick = () => { if (b.dataset.tab === 'entry' && !$('#eDate').value) fillEntry(todayIso()); switchTab(b.dataset.tab); });
-  $$('#rangeSeg button').forEach(b => b.onclick = () => { state.range = b.dataset.r; $$('#rangeSeg button').forEach(x => x.classList.toggle('on', x === b)); renderAll(); });
+  $$('#rangeSeg button').forEach(b => b.onclick = () => { state.range = b.dataset.r; state.load.range = state.trio.range = null; $$('#rangeSeg button').forEach(x => x.classList.toggle('on', x === b)); renderAll(); });
   $('#sportChips').innerHTML = SPORTS.map(s => `<span class="chip" data-k="${s.key}"><i style="background:${s.color}"></i>${s.label}</span>`).join('');
   $$('#sportChips .chip').forEach(c => c.onclick = () => {
     const k = c.dataset.k;
@@ -1111,7 +1261,20 @@ function bind() {
     renderLegends(); renderAll();
   });
   $$('#rollMetric button').forEach(b => b.onclick = () => { state.rollMetric = b.dataset.m; $$('#rollMetric button').forEach(x => x.classList.toggle('on', x === b)); renderRolling(); });
-  $$('#loadSrc button').forEach(b => b.onclick = () => { state.loadSrc = b.dataset.l; $$('#loadSrc button').forEach(x => x.classList.toggle('on', x === b)); renderLoad(); });
+  const ui = readLS(LS.ui) || {};      // chart settings remembered on this device
+  if (binName[ui.bin]) state.load.bin = ui.bin;
+  if (Array.isArray(ui.avgs)) state.load.avgs = ui.avgs.filter(d => AVG_DAYS.includes(d));
+  if (ui.custom >= 2 && ui.custom <= 180) state.load.custom = ui.custom;
+  if (['tl', 'min'].includes(ui.loadSrc)) state.loadSrc = ui.loadSrc;
+  if ([15, 30, 60].includes(ui.sleepBin)) state.sleepBin = ui.sleepBin;
+  $$('#loadSrc button').forEach(b => b.onclick = () => { state.loadSrc = b.dataset.l; saveUI(); renderLoad(); });
+  $$('#ldRange button').forEach(b => b.onclick = () => { state.load.range = b.dataset.r; renderLoad(); });
+  for (const s of ['#ldFrom', '#ldTo']) $(s).onchange = () => { Object.assign(state.load, { range: 'custom', from: $('#ldFrom').value, to: $('#ldTo').value }); renderLoad(); };
+  $$('#ldBin button').forEach(b => b.onclick = () => { state.load.bin = b.dataset.b; saveUI(); renderLoad(); });
+  $('#ldCustom').oninput = e => { const d = Math.round(+e.target.value); state.load.custom = d >= 2 && d <= 180 ? d : 0; saveUI(); renderLoad(); };
+  $$('#trioRange button').forEach(b => b.onclick = () => { state.trio.range = b.dataset.r; renderLoad(); });
+  $$('#trioSmooth button').forEach(b => b.onclick = () => { state.trio.smooth = +b.dataset.n; renderLoad(); });
+  $$('#sleepBin button').forEach(b => b.onclick = () => { state.sleepBin = +b.dataset.m; saveUI(); renderRecovery(); });
   $('#calPrev').onclick = () => { state.calMonth = new Date(state.calMonth.getFullYear(), state.calMonth.getMonth() - 1, 1, 12); renderCalendar(); };
   $('#calNext').onclick = () => { state.calMonth = new Date(state.calMonth.getFullYear(), state.calMonth.getMonth() + 1, 1, 12); renderCalendar(); };
   $('#jSearch').oninput = renderJournal;
